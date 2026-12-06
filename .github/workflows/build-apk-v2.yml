@@ -60,6 +60,20 @@ jobs:
           git -C zl2 apply "$GITHUB_WORKSPACE/launcher2/pocketclient.patch"
           cp zl1/ZalithLauncher/debug.keystore zl2/ZalithLauncher/debug.keystore
 
+      # Better Minecraft (optional): the compiled data-preparation program and the engine library are not in
+      # this repository. A build that has them next to the patch includes them; one that does not still
+      # works and says the engine is not part of it.
+      - name: Add Better Minecraft files (if present)
+        run: |
+          if [ -f launcher2/bm/bm-prepare.jar ]; then
+            mkdir -p zl2/ZalithLauncher/src/main/assets/bm
+            cp launcher2/bm/bm-prepare.jar zl2/ZalithLauncher/src/main/assets/bm/
+          fi
+          if [ -f launcher2/bm/libbm_pocket.so ]; then
+            mkdir -p zl2/ZalithLauncher/src/main/jniLibs/arm64-v8a
+            cp launcher2/bm/libbm_pocket.so zl2/ZalithLauncher/src/main/jniLibs/arm64-v8a/
+          fi
+
       - name: Set launcher version
         run: |
           code=$((BASE_VERSION_CODE + GITHUB_RUN_NUMBER))

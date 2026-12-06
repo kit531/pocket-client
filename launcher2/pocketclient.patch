@@ -44,7 +44,7 @@ index b0f3e16..90d5ed1 100644
  # your OAuth client id
  #oauth_client_id=xxx
 diff --git a/ZalithLauncher/src/main/AndroidManifest.xml b/ZalithLauncher/src/main/AndroidManifest.xml
-index 8b715c9..20b7724 100644
+index 8b715c9..d008f3d 100644
 --- a/ZalithLauncher/src/main/AndroidManifest.xml
 +++ b/ZalithLauncher/src/main/AndroidManifest.xml
 @@ -8,6 +8,7 @@
@@ -73,7 +73,7 @@ index 8b715c9..20b7724 100644
          <activity
              android:name=".ui.activities.ControlEditorActivity"
              android:configChanges="keyboardHidden|orientation|screenSize|smallestScreenSize|screenLayout|keyboard|navigation"
-@@ -122,6 +123,11 @@
+@@ -122,6 +123,20 @@
              android:process=":game"
              android:launchMode="standard"
              android:screenOrientation="sensorLandscape" />
@@ -82,6 +82,15 @@ index 8b715c9..20b7724 100644
 +            android:name=".pocket.PocketLoginActivity"
 +            android:configChanges="keyboardHidden|orientation|screenSize|smallestScreenSize|screenLayout|keyboard|navigation"
 +            android:exported="false" />
++        <!-- Pocket Client: Better Minecraft (Rust engine), in its own process -->
++        <activity
++            android:name=".pocket.bm.BmGameActivity"
++            android:configChanges="keyboardHidden|orientation|screenSize|smallestScreenSize|screenLayout|keyboard|navigation|uiMode|density|fontScale|locale|layoutDirection|colorMode"
++            android:exported="false"
++            android:process=":bm"
++            android:launchMode="singleTask"
++            android:screenOrientation="sensorLandscape"
++            android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" />
          <activity android:name=".ui.activities.ErrorActivity"
              android:configChanges="keyboardHidden|orientation|screenSize|smallestScreenSize|screenLayout|keyboard|navigation"
              android:screenOrientation="sensorLandscape" />
@@ -1270,6 +1279,958 @@ index 0000000..a48bc1a
 +    private fun toast(activity: AppCompatActivity, text: String) =
 +        Toast.makeText(activity, text, Toast.LENGTH_SHORT).show()
 +}
+diff --git a/ZalithLauncher/src/main/java/com/movtery/zalithlauncher/pocket/bm/BmCard.kt b/ZalithLauncher/src/main/java/com/movtery/zalithlauncher/pocket/bm/BmCard.kt
+new file mode 100644
+index 0000000..30b7420
+--- /dev/null
++++ b/ZalithLauncher/src/main/java/com/movtery/zalithlauncher/pocket/bm/BmCard.kt
+@@ -0,0 +1,119 @@
++package com.movtery.zalithlauncher.pocket.bm
++
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.padding
++import androidx.compose.material3.AlertDialog
++import androidx.compose.material3.FilledTonalButton
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.Text
++import androidx.compose.material3.TextButton
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableIntStateOf
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.unit.dp
++import androidx.lifecycle.Lifecycle
++import androidx.lifecycle.compose.LocalLifecycleOwner
++import androidx.lifecycle.repeatOnLifecycle
++import androidx.compose.runtime.LaunchedEffect
++import com.movtery.zalithlauncher.R
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.delay
++import kotlinx.coroutines.withContext
++
++/**
++ * The Better Minecraft entry on the home screen: prepare the game's data (once, a download), play, delete.
++ * The card looks at the data files again whenever the screen is shown, and every few seconds while
++ * a preparation is running.
++ */
++@Composable
++fun BetterMinecraftCard(modifier: Modifier = Modifier) {
++    val context = LocalContext.current
++    val lifecycle = LocalLifecycleOwner.current.lifecycle
++    var state by remember { mutableStateOf<BmData.State>(BmData.State.NotPrepared) }
++    var sizeMb by remember { mutableIntStateOf(0) }
++    var confirmDelete by remember { mutableStateOf(false) }
++
++    LaunchedEffect(lifecycle) {
++        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
++            while (true) {
++                val (s, size) = withContext(Dispatchers.IO) { BmData.state(context) to BmData.sizeBytes(context) }
++                state = s
++                sizeMb = (size / (1024 * 1024)).toInt()
++                delay(if (s is BmData.State.Preparing) 2_000 else 10_000)
++            }
++        }
++    }
++
++    Column(
++        modifier = modifier.fillMaxWidth().padding(16.dp),
++        verticalArrangement = Arrangement.spacedBy(8.dp)
++    ) {
++        Text(stringResource(R.string.pocket_bm_title), style = MaterialTheme.typography.titleMedium)
++        val summary = when (val s = state) {
++            BmData.State.NotPrepared -> stringResource(R.string.pocket_bm_not_prepared)
++            BmData.State.Preparing -> stringResource(R.string.pocket_bm_preparing)
++            is BmData.State.Failed -> stringResource(R.string.pocket_bm_failed, s.why)
++            BmData.State.Ready -> stringResource(R.string.pocket_bm_ready, sizeMb)
++        }
++        Text(summary, style = MaterialTheme.typography.bodySmall)
++        if (!BmNative.available) {
++            Text(stringResource(R.string.pocket_bm_no_engine, BmNative.loadError ?: ""), style = MaterialTheme.typography.bodySmall)
++        }
++        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++            when (state) {
++                BmData.State.Ready -> {
++                    FilledTonalButton(onClick = { BmLauncher.play(context) }, enabled = BmNative.available) {
++                        Text(stringResource(R.string.pocket_bm_play))
++                    }
++                    FilledTonalButton(onClick = { confirmDelete = true }) {
++                        Text(stringResource(R.string.pocket_bm_delete))
++                    }
++                }
++                BmData.State.Preparing -> FilledTonalButton(onClick = {
++                    BmData.resetPrepare(context)
++                    state = BmData.state(context)
++                }) {
++                    Text(stringResource(R.string.pocket_bm_reset))
++                }
++                else -> {
++                    FilledTonalButton(onClick = { BmLauncher.prepare(context) }) {
++                        Text(stringResource(R.string.pocket_bm_prepare))
++                    }
++                    if (state is BmData.State.Failed && sizeMb > 0) {
++                        FilledTonalButton(onClick = { confirmDelete = true }) {
++                            Text(stringResource(R.string.pocket_bm_delete))
++                        }
++                    }
++                }
++            }
++        }
++    }
++
++    if (confirmDelete) {
++        AlertDialog(
++            onDismissRequest = { confirmDelete = false },
++            title = { Text(stringResource(R.string.pocket_bm_delete)) },
++            text = { Text(stringResource(R.string.pocket_bm_delete_ask)) },
++            confirmButton = {
++                TextButton(onClick = {
++                    confirmDelete = false
++                    BmData.deleteData(context)
++                    BmData.deleteWorld(context)
++                    state = BmData.State.NotPrepared
++                }) { Text(stringResource(R.string.pocket_bm_delete)) }
++            },
++            dismissButton = {
++                TextButton(onClick = { confirmDelete = false }) { Text(stringResource(android.R.string.cancel)) }
++            }
++        )
++    }
++}
+diff --git a/ZalithLauncher/src/main/java/com/movtery/zalithlauncher/pocket/bm/BmControlsView.kt b/ZalithLauncher/src/main/java/com/movtery/zalithlauncher/pocket/bm/BmControlsView.kt
+new file mode 100644
+index 0000000..96b346d
+--- /dev/null
++++ b/ZalithLauncher/src/main/java/com/movtery/zalithlauncher/pocket/bm/BmControlsView.kt
+@@ -0,0 +1,338 @@
++package com.movtery.zalithlauncher.pocket.bm
++
++import android.content.Context
++import android.graphics.Canvas
++import android.graphics.Color
++import android.graphics.Paint
++import android.os.Handler
++import android.os.Looper
++import android.os.SystemClock
++import android.view.Choreographer
++import android.view.MotionEvent
++import android.view.View
++import kotlin.math.sqrt
++
++/**
++ * Touch controls drawn over the game's surface (laid out like the Pocket Craft controls):
++ *  - left 40 % of the screen: a joystick, centred where the touch lands;
++ *  - everywhere else: look drag; a short tap breaks, a long still press places;
++ *  - round buttons on the right: JUMP and SNEAK (held), BREAK, PLACE and FLY;
++ *  - "<" and ">" at the bottom: the block to place; MENU at the top right.
++ *
++ * One snapshot goes to the engine per frame while something changes. Actions are sent as true in one
++ * snapshot and false in the next, because the engine acts on the false-to-true edge.
++ */
++class BmControlsView(context: Context) : View(context) {
++    var onMenuPressed: (() -> Unit)? = null
++
++    private enum class Btn { JUMP, SNEAK, BREAK, PLACE, FLY, PREV, NEXT, MENU }
++
++    private class Circle(val kind: Btn, val label: String, val radiusDp: Float) {
++        var cx = 0f
++        var cy = 0f
++        var r = 0f
++    }
++
++    /** A one-shot action: fire() once, then true for one snapshot and false for the next. */
++    private class Pulse {
++        private var pending = false
++        private var high = false
++        val active: Boolean get() = pending || high
++        fun fire() { pending = true }
++        fun reset() { pending = false; high = false }
++        fun next(): Boolean {
++            if (high) { high = false; return false }
++            if (pending) { pending = false; high = true; return true }
++            return false
++        }
++    }
++
++    private val density = context.resources.displayMetrics.density
++    private fun dp(v: Float) = v * density
++    private val slopPx = dp(10f)
++    private val joyRadius = dp(56f)
++    private val joyKnobRadius = dp(24f)
++
++    private val buttons = listOf(
++        Circle(Btn.JUMP, "JUMP", 36f),
++        Circle(Btn.BREAK, "BREAK", 28f),
++        Circle(Btn.PLACE, "PLACE", 28f),
++        Circle(Btn.FLY, "FLY", 24f),
++        Circle(Btn.SNEAK, "SNEAK", 24f),
++        Circle(Btn.PREV, "<", 24f),
++        Circle(Btn.NEXT, ">", 24f),
++        Circle(Btn.MENU, "MENU", 20f),
++    )
++
++    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
++    private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
++    private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
++        color = Color.WHITE
++        textAlign = Paint.Align.CENTER
++        isFakeBoldText = true
++    }
++
++    private val handler = Handler(Looper.getMainLooper())
++    private val placeRunnable = Runnable {
++        if (lookId != NO_POINTER && !lookMoved && !lookPlaced) {
++            lookPlaced = true
++            placePulse.fire()
++            scheduleFrame()
++        }
++    }
++
++    private val breakPulse = Pulse()
++    private val placePulse = Pulse()
++    private val flyPulse = Pulse()
++    private var cycleAcc = 0
++    private var frameQueued = false
++    private val frameCallback = Choreographer.FrameCallback { onFrame() }
++
++    private var joyId = NO_POINTER
++    private var joyCx = 0f
++    private var joyCy = 0f
++    private var joyKnobX = 0f
++    private var joyKnobY = 0f
++    private var moveX = 0f
++    private var moveZ = 0f
++
++    private var lookId = NO_POINTER
++    private var lookLastX = 0f
++    private var lookLastY = 0f
++    private var lookDownX = 0f
++    private var lookDownY = 0f
++    private var lookDownTime = 0L
++    private var lookMoved = false
++    private var lookPlaced = false
++    private var lookAccX = 0f
++    private var lookAccY = 0f
++
++    private val held = HashMap<Int, Btn>()
++    private var jumpHeld = false
++    private var sneakHeld = false
++
++    /** Drops every touch and sends a neutral snapshot now (menu opened, activity paused). */
++    fun releaseAll() {
++        clearTouchState()
++        breakPulse.reset()
++        placePulse.reset()
++        flyPulse.reset()
++        cycleAcc = 0
++        runCatching { BmNative.nativeSetInput(0f, 0f, 0f, 0f, false, false, false, false, false, 0) }
++    }
++
++    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
++        super.onSizeChanged(w, h, oldw, oldh)
++        val fw = w.toFloat()
++        val fh = h.toFloat()
++        for (b in buttons) {
++            val (x, y) = when (b.kind) {
++                Btn.JUMP -> fw - dp(72f) to fh - dp(72f)
++                Btn.BREAK -> fw - dp(160f) to fh - dp(72f)
++                Btn.PLACE -> fw - dp(72f) to fh - dp(160f)
++                Btn.FLY -> fw - dp(160f) to fh - dp(160f)
++                Btn.SNEAK -> fw - dp(72f) to fh - dp(248f)
++                Btn.PREV -> fw / 2f - dp(40f) to fh - dp(36f)
++                Btn.NEXT -> fw / 2f + dp(40f) to fh - dp(36f)
++                Btn.MENU -> fw - dp(32f) to dp(32f)
++            }
++            b.cx = x
++            b.cy = y
++            b.r = dp(b.radiusDp)
++        }
++    }
++
++    override fun onDetachedFromWindow() {
++        super.onDetachedFromWindow()
++        Choreographer.getInstance().removeFrameCallback(frameCallback)
++        frameQueued = false
++        handler.removeCallbacks(placeRunnable)
++    }
++
++    override fun onDraw(canvas: Canvas) {
++        super.onDraw(canvas)
++        for (b in buttons) {
++            val pressed = held.containsValue(b.kind)
++            fill.color = Color.argb(if (pressed) 170 else 80, 0, 0, 0)
++            canvas.drawCircle(b.cx, b.cy, b.r, fill)
++            stroke.strokeWidth = dp(2f)
++            stroke.color = Color.argb(170, 255, 255, 255)
++            canvas.drawCircle(b.cx, b.cy, b.r, stroke)
++            text.textSize = dp(if (b.kind == Btn.MENU || b.label.length > 4) 9f else 12f)
++            canvas.drawText(b.label, b.cx, b.cy - (text.descent() + text.ascent()) / 2f, text)
++        }
++        if (joyId != NO_POINTER) {
++            stroke.strokeWidth = dp(2f)
++            stroke.color = Color.argb(120, 255, 255, 255)
++            canvas.drawCircle(joyCx, joyCy, joyRadius, stroke)
++            fill.color = Color.argb(120, 255, 255, 255)
++            canvas.drawCircle(joyKnobX, joyKnobY, joyKnobRadius, fill)
++        }
++    }
++
++    override fun onTouchEvent(event: MotionEvent): Boolean {
++        when (event.actionMasked) {
++            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
++                val i = event.actionIndex
++                pointerDown(event.getPointerId(i), event.getX(i), event.getY(i))
++            }
++            MotionEvent.ACTION_MOVE -> for (i in 0 until event.pointerCount) pointerMove(event.getPointerId(i), event.getX(i), event.getY(i))
++            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> pointerUp(event.getPointerId(event.actionIndex))
++            MotionEvent.ACTION_CANCEL -> {
++                clearTouchState()
++                scheduleFrame()
++            }
++        }
++        return true
++    }
++
++    private fun pointerDown(id: Int, x: Float, y: Float) {
++        val button = buttons.firstOrNull { len(x - it.cx, y - it.cy) <= it.r + slopPx }
++        if (button != null) {
++            when (button.kind) {
++                Btn.MENU -> { onMenuPressed?.invoke(); return }
++                Btn.BREAK -> breakPulse.fire()
++                Btn.PLACE -> placePulse.fire()
++                Btn.FLY -> flyPulse.fire()
++                Btn.PREV -> cycleAcc -= 1
++                Btn.NEXT -> cycleAcc += 1
++                else -> Unit // JUMP and SNEAK are levels
++            }
++            held[id] = button.kind
++            updateLevels()
++            invalidate()
++            scheduleFrame()
++            return
++        }
++        if (x < width * JOY_ZONE && joyId == NO_POINTER) {
++            joyId = id
++            joyCx = x
++            joyCy = y
++            updateJoystick(x, y)
++            invalidate()
++            scheduleFrame()
++            return
++        }
++        if (lookId == NO_POINTER) {
++            lookId = id
++            lookLastX = x; lookLastY = y
++            lookDownX = x; lookDownY = y
++            lookDownTime = SystemClock.uptimeMillis()
++            lookMoved = false
++            lookPlaced = false
++            handler.postDelayed(placeRunnable, LONG_PRESS_MS)
++        }
++    }
++
++    private fun pointerMove(id: Int, x: Float, y: Float) {
++        if (id == joyId) {
++            updateJoystick(x, y)
++            invalidate()
++            scheduleFrame()
++        } else if (id == lookId) {
++            if (!lookMoved && len(x - lookDownX, y - lookDownY) > slopPx) {
++                lookMoved = true
++                handler.removeCallbacks(placeRunnable)
++                // From here it is a drag: the whole movement so far turns the view.
++                lookAccX += x - lookDownX
++                lookAccY += y - lookDownY
++            } else if (lookMoved) {
++                lookAccX += x - lookLastX
++                lookAccY += y - lookLastY
++            }
++            // A finger that only jitters while tapping must not turn the view before the tap acts.
++            lookLastX = x
++            lookLastY = y
++            scheduleFrame()
++        }
++    }
++
++    private fun pointerUp(id: Int) {
++        if (id == joyId) {
++            joyId = NO_POINTER
++            moveX = 0f
++            moveZ = 0f
++            invalidate()
++            scheduleFrame()
++        }
++        if (held.remove(id) != null) {
++            updateLevels()
++            invalidate()
++            scheduleFrame()
++        }
++        if (id == lookId) {
++            handler.removeCallbacks(placeRunnable)
++            val quick = SystemClock.uptimeMillis() - lookDownTime < TAP_MS
++            if (quick && !lookMoved && !lookPlaced) breakPulse.fire()
++            lookId = NO_POINTER
++            scheduleFrame()
++        }
++    }
++
++    private fun updateJoystick(x: Float, y: Float) {
++        var nx = (x - joyCx) / joyRadius
++        var ny = (y - joyCy) / joyRadius
++        val l = len(nx, ny)
++        if (l > 1f) { nx /= l; ny /= l }
++        val mag = if (l > 1f) 1f else l
++        joyKnobX = joyCx + nx * joyRadius
++        joyKnobY = joyCy + ny * joyRadius
++        if (mag < JOY_DEAD_ZONE) {
++            moveX = 0f
++            moveZ = 0f
++        } else {
++            val scale = (mag - JOY_DEAD_ZONE) / (1f - JOY_DEAD_ZONE) / mag
++            moveX = nx * scale
++            moveZ = -ny * scale // up on the screen is forward
++        }
++    }
++
++    private fun updateLevels() {
++        jumpHeld = held.containsValue(Btn.JUMP)
++        sneakHeld = held.containsValue(Btn.SNEAK)
++    }
++
++    private fun clearTouchState() {
++        handler.removeCallbacks(placeRunnable)
++        joyId = NO_POINTER
++        moveX = 0f
++        moveZ = 0f
++        lookId = NO_POINTER
++        lookAccX = 0f
++        lookAccY = 0f
++        held.clear()
++        updateLevels()
++        invalidate()
++    }
++
++    private fun scheduleFrame() {
++        if (frameQueued) return
++        frameQueued = true
++        Choreographer.getInstance().postFrameCallback(frameCallback)
++    }
++
++    private fun onFrame() {
++        frameQueued = false
++        val b = breakPulse.next()
++        val p = placePulse.next()
++        val f = flyPulse.next()
++        val dx = lookAccX
++        val dy = lookAccY
++        val cycle = cycleAcc
++        lookAccX = 0f
++        lookAccY = 0f
++        cycleAcc = 0
++        runCatching { BmNative.nativeSetInput(moveX, moveZ, dx, dy, jumpHeld, sneakHeld, b, p, f, cycle) }
++        if (breakPulse.active || placePulse.active || flyPulse.active) scheduleFrame()
++    }
++
++    private fun len(x: Float, y: Float) = sqrt(x * x + y * y)
++
++    private companion object {
++        const val NO_POINTER = -1
++        const val LONG_PRESS_MS = 350L
++        const val TAP_MS = 200L
++        const val JOY_ZONE = 0.4f
++        const val JOY_DEAD_ZONE = 0.15f
++    }
++}
+diff --git a/ZalithLauncher/src/main/java/com/movtery/zalithlauncher/pocket/bm/BmData.kt b/ZalithLauncher/src/main/java/com/movtery/zalithlauncher/pocket/bm/BmData.kt
+new file mode 100644
+index 0000000..c8be194
+--- /dev/null
++++ b/ZalithLauncher/src/main/java/com/movtery/zalithlauncher/pocket/bm/BmData.kt
+@@ -0,0 +1,77 @@
++package com.movtery.zalithlauncher.pocket.bm
++
++import android.content.Context
++import java.io.File
++
++/**
++ * Where Better Minecraft keeps its things, and what state the game's data is in.
++ *
++ * The game's data (the client jar, the data generator's reports, the block facts) is made on the phone
++ * from the player's own download of the game by `bm.BmPrepare` (see crates/bm-pocket/prepare). It is
++ * never part of the app.
++ */
++object BmData {
++    const val VERSION = "26.3"
++    /** The preparation touches its state file every few seconds; a "running" that was not touched for this long is dead. */
++    private const val STALE_RUNNING_MS = 2 * 60 * 1000L
++
++    fun root(context: Context): File = File(context.filesDir, "bm")
++    fun dataDir(context: Context): File = File(root(context), VERSION)
++    fun clientJar(context: Context): File = File(dataDir(context), "client.jar")
++    fun reportsDir(context: Context): File = File(dataDir(context), "generated/reports")
++    fun factsFile(context: Context): File = File(dataDir(context), "generated/facts/block_facts.json")
++    fun worldDir(context: Context): File = File(root(context), "world")
++    fun prepareJar(context: Context): File = File(root(context), "bm-prepare.jar")
++
++    sealed interface State {
++        data object NotPrepared : State
++        data object Preparing : State
++        data class Failed(val why: String) : State
++        data object Ready : State
++    }
++
++    fun state(context: Context): State {
++        val dir = dataDir(context)
++        if (File(dir, "ready.json").isFile && clientJar(context).isFile && factsFile(context).isFile && reportsDir(context).isDirectory) {
++            return State.Ready
++        }
++        val stateFile = File(dir, "prepare.state")
++        val text = runCatching { stateFile.readText().trim() }.getOrDefault("")
++        return when {
++            text.startsWith("failed") -> State.Failed(text.removePrefix("failed:").trim().ifEmpty { "unknown" })
++            // "running" that nothing has touched for a long time: the process was killed.
++            text == "running" && System.currentTimeMillis() - stateFile.lastModified() < STALE_RUNNING_MS -> State.Preparing
++            text == "running" -> State.Failed("the preparation did not finish")
++            else -> State.NotPrepared
++        }
++    }
++
++    /** Forgets a failed or dead preparation (its leftovers are deleted). */
++    fun resetPrepare(context: Context) {
++        File(dataDir(context), "prepare.state").delete()
++        File(dataDir(context), "work").deleteRecursively()
++        File(dataDir(context), "generated").takeIf { !File(dataDir(context), "ready.json").isFile }?.deleteRecursively()
++    }
++
++    /** The seed of this phone's world, made once. */
++    fun seed(context: Context): Long {
++        val file = File(worldDir(context), "seed.txt")
++        file.readTextOrNull()?.trim()?.toLongOrNull()?.let { return it }
++        val seed = java.security.SecureRandom().nextLong()
++        runCatching {
++            file.parentFile?.mkdirs()
++            file.writeText(seed.toString())
++        }
++        return seed
++    }
++
++    private fun File.readTextOrNull(): String? = runCatching { readText() }.getOrNull()
++
++    /** Deletes the game's data (not the world). */
++    fun deleteData(context: Context): Boolean = dataDir(context).deleteRecursively()
++
++    fun deleteWorld(context: Context): Boolean = worldDir(context).deleteRecursively()
++
++    /** Size on disk of the data and the world, for the screen. */
++    fun sizeBytes(context: Context): Long = root(context).walkTopDown().filter { it.isFile }.sumOf { it.length() }
++}
+diff --git a/ZalithLauncher/src/main/java/com/movtery/zalithlauncher/pocket/bm/BmGameActivity.kt b/ZalithLauncher/src/main/java/com/movtery/zalithlauncher/pocket/bm/BmGameActivity.kt
+new file mode 100644
+index 0000000..11d7c92
+--- /dev/null
++++ b/ZalithLauncher/src/main/java/com/movtery/zalithlauncher/pocket/bm/BmGameActivity.kt
+@@ -0,0 +1,244 @@
++package com.movtery.zalithlauncher.pocket.bm
++
++import android.app.Activity
++import android.app.AlertDialog
++import android.graphics.Color
++import android.graphics.Typeface
++import android.os.Bundle
++import android.os.Handler
++import android.os.Looper
++import android.view.Gravity
++import android.view.SurfaceHolder
++import android.view.SurfaceView
++import android.view.View
++import android.view.ViewGroup
++import android.view.WindowManager
++import android.widget.FrameLayout
++import android.widget.TextView
++import com.movtery.zalithlauncher.R
++
++/**
++ * Better Minecraft's game screen: a surface the Rust engine draws on, the touch controls over it and a
++ * small status line. It runs in its own process (":bm"), so whatever happens in the engine never takes
++ * the launcher down, and the process ends with the game.
++ */
++class BmGameActivity : Activity(), SurfaceHolder.Callback {
++    private lateinit var surfaceView: SurfaceView
++    private lateinit var controls: BmControlsView
++    private lateinit var statusView: TextView
++    private lateinit var centerView: TextView
++    private val handler = Handler(Looper.getMainLooper())
++    private var started = false
++    private var failedShown = false
++    private var sensitivity = 1.0
++    private var menuOpen = false
++    private var surfaceWidth = 0
++    private var surfaceHeight = 0
++    /** When the engine's failure was first seen (0: none). A failure that a new surface fixes is not shown. */
++    private var failedSince = 0L
++
++    private val poll = object : Runnable {
++        override fun run() {
++            showStatus()
++            handler.postDelayed(this, 500)
++        }
++    }
++
++    override fun onCreate(savedInstanceState: Bundle?) {
++        super.onCreate(savedInstanceState)
++        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
++
++        surfaceView = SurfaceView(this).also { it.holder.addCallback(this) }
++        controls = BmControlsView(this).also { it.onMenuPressed = ::openMenu }
++        statusView = TextView(this).apply {
++            setTextColor(Color.WHITE)
++            setShadowLayer(3f, 1f, 1f, Color.BLACK)
++            textSize = 11f
++            typeface = Typeface.MONOSPACE
++            setPadding(24, 12, 24, 12)
++        }
++        centerView = TextView(this).apply {
++            setTextColor(Color.WHITE)
++            setShadowLayer(4f, 1f, 1f, Color.BLACK)
++            textSize = 16f
++            gravity = Gravity.CENTER
++            setPadding(48, 48, 48, 48)
++        }
++        val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
++        val match = ViewGroup.LayoutParams.MATCH_PARENT
++        root.addView(surfaceView, FrameLayout.LayoutParams(match, match))
++        root.addView(controls, FrameLayout.LayoutParams(match, match))
++        root.addView(statusView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START))
++        root.addView(centerView, FrameLayout.LayoutParams(match, match, Gravity.CENTER))
++        setContentView(root)
++        hideSystemBars()
++        centerView.text = getString(R.string.pocket_bm_loading)
++
++        if (!BmNative.available) {
++            fail(getString(R.string.pocket_bm_no_engine, BmNative.loadError ?: ""))
++            return
++        }
++        val error = BmNative.nativeStart(
++            BmData.clientJar(this).absolutePath,
++            BmData.reportsDir(this).absolutePath,
++            BmData.factsFile(this).absolutePath,
++            BmData.worldDir(this).also { it.mkdirs() }.absolutePath,
++            BmData.seed(this),
++            VIEW_DISTANCE,
++            "Better Minecraft",
++        )
++        if (error.isNotEmpty()) {
++            fail(error)
++            return
++        }
++        started = true
++        BmNative.nativeSetSensitivity(sensitivity)
++    }
++
++    private fun hideSystemBars() {
++        @Suppress("DEPRECATION")
++        window.decorView.systemUiVisibility = (View.SYSTEM_UI_FLAG_FULLSCREEN
++            or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
++            or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
++            or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
++            or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
++            or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION)
++    }
++
++    override fun onWindowFocusChanged(hasFocus: Boolean) {
++        super.onWindowFocusChanged(hasFocus)
++        if (hasFocus) hideSystemBars()
++    }
++
++    override fun onResume() {
++        super.onResume()
++        if (started) {
++            runCatching { BmNative.nativeResume() }
++            // A surface the engine could not use (or lost) is offered again.
++            val holder = surfaceView.holder
++            if (holder.surface.isValid && surfaceWidth > 0) {
++                runCatching { BmNative.nativeSurfaceChanged(holder.surface, surfaceWidth, surfaceHeight) }
++            }
++        }
++        handler.post(poll)
++    }
++
++    override fun onPause() {
++        handler.removeCallbacks(poll)
++        controls.releaseAll()
++        if (started) runCatching { BmNative.nativePause() }
++        super.onPause()
++    }
++
++    override fun onDestroy() {
++        super.onDestroy()
++        if (isFinishing) {
++            // The engine saves the world while it stops; the process ends when that is done (or, if the
++            // stop hangs, after a while).
++            Thread {
++                runCatching { BmNative.nativeStop() }
++                android.os.Process.killProcess(android.os.Process.myPid())
++            }.start()
++            Thread {
++                Thread.sleep(KILL_AFTER_MS)
++                android.os.Process.killProcess(android.os.Process.myPid())
++            }.apply { isDaemon = true }.start()
++        }
++    }
++
++    // ---- surface ----
++
++    override fun surfaceCreated(holder: SurfaceHolder) {}
++
++    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
++        surfaceWidth = width
++        surfaceHeight = height
++        if (started) runCatching { BmNative.nativeSurfaceChanged(holder.surface, width, height) }
++    }
++
++    override fun surfaceDestroyed(holder: SurfaceHolder) {
++        surfaceWidth = 0
++        // Returns only when the engine has let go of the window.
++        if (started) runCatching { BmNative.nativeSurfaceDestroyed() }
++    }
++
++    // ---- status, menu ----
++
++    private fun showStatus() {
++        if (!started) return
++        val s = runCatching { BmStatus.parse(BmNative.nativeStatus()) }.getOrDefault(BmStatus.NONE)
++        when (s.state) {
++            "loading" -> centerView.text = getString(R.string.pocket_bm_loading)
++            "failed" -> {
++                val now = android.os.SystemClock.uptimeMillis()
++                if (failedSince == 0L) failedSince = now
++                // The data or the world could not be made: nothing will fix that. Anything else (the picture) may
++                // be fixed by the next surface, which the launcher offers again when the app comes back.
++                val fatal = s.detail.startsWith("cannot read") || s.detail.startsWith("cannot make")
++                if (fatal || now - failedSince > FAILURE_GRACE_MS) fail(s.detail)
++            }
++            else -> {
++                failedSince = 0L
++                centerView.text = ""
++            }
++        }
++        statusView.text = if (s.state == "running" || s.state == "paused") {
++            String.format("%.0f fps  %.1f %.1f %.1f  %s\n%s", s.fps, s.x, s.y, s.z, s.held, s.gpu)
++        } else {
++            ""
++        }
++    }
++
++    private fun fail(why: String) {
++        if (failedShown) return
++        failedShown = true
++        controls.releaseAll()
++        AlertDialog.Builder(this)
++            .setTitle(R.string.pocket_bm_title)
++            .setMessage(getString(R.string.pocket_bm_game_failed, why))
++            .setCancelable(false)
++            .setPositiveButton(R.string.pocket_bm_exit) { _, _ -> finish() }
++            .show()
++    }
++
++    private fun openMenu() {
++        if (menuOpen) return
++        menuOpen = true
++        controls.releaseAll()
++        // The game waits while the menu is open.
++        if (started) runCatching { BmNative.nativePause() }
++        val items = arrayOf(
++            getString(R.string.pocket_bm_continue),
++            getString(R.string.pocket_bm_look_speed, String.format("%.1f", sensitivity)),
++            getString(R.string.pocket_bm_exit),
++        )
++        AlertDialog.Builder(this)
++            .setTitle(R.string.pocket_bm_title)
++            .setItems(items) { _, which ->
++                when (which) {
++                    1 -> {
++                        sensitivity = if (sensitivity >= 2.0) 0.5 else sensitivity + 0.5
++                        runCatching { BmNative.nativeSetSensitivity(sensitivity) }
++                    }
++                    2 -> finish()
++                }
++            }
++            .setOnDismissListener {
++                menuOpen = false
++                hideSystemBars()
++                if (started && !isFinishing) runCatching { BmNative.nativeResume() }
++            }
++            .show()
++    }
++
++    private companion object {
++        /** Chunks around the player; a phone keeps this small. */
++        const val VIEW_DISTANCE = 6
++
++        /** A failure of the picture is shown only when it lasts this long (a new surface may fix it). */
++        const val FAILURE_GRACE_MS = 3_000L
++
++        /** The process is ended at the latest this long after the game was closed. */
++        const val KILL_AFTER_MS = 12_000L
++    }
++}
+diff --git a/ZalithLauncher/src/main/java/com/movtery/zalithlauncher/pocket/bm/BmLauncher.kt b/ZalithLauncher/src/main/java/com/movtery/zalithlauncher/pocket/bm/BmLauncher.kt
+new file mode 100644
+index 0000000..8e424b4
+--- /dev/null
++++ b/ZalithLauncher/src/main/java/com/movtery/zalithlauncher/pocket/bm/BmLauncher.kt
+@@ -0,0 +1,62 @@
++package com.movtery.zalithlauncher.pocket.bm
++
++import android.content.Context
++import android.content.Intent
++import android.widget.Toast
++import com.movtery.zalithlauncher.R
++import com.movtery.zalithlauncher.game.multirt.RuntimesManager
++import com.movtery.zalithlauncher.ui.activities.runJvmArgs
++import java.io.File
++
++/** Prepare / play actions of the Better Minecraft card. */
++object BmLauncher {
++    private const val PREPARE_ASSET = "bm/bm-prepare.jar"
++
++    /**
++     * Makes the game's data with the launcher's own Java 25, the way `bm prepare` does on a computer.
++     * It runs in the launcher's JVM screen (its log is shown there); when it ends, the home screen
++     * looks at the result files.
++     */
++    fun prepare(context: Context) {
++        if (BmData.state(context) is BmData.State.Preparing) return
++        val jre = RuntimesManager.getExactJreName(25)
++        if (jre == null) {
++            Toast.makeText(context, R.string.pocket_bm_no_java, Toast.LENGTH_LONG).show()
++            return
++        }
++        val jar = try {
++            extractPrepareJar(context)
++        } catch (e: Exception) {
++            Toast.makeText(context, context.getString(R.string.pocket_bm_prepare_failed, e.message ?: e.toString()), Toast.LENGTH_LONG).show()
++            return
++        }
++        // A new run starts from a clean state file (an old "failed" must not stay on the screen).
++        File(BmData.dataDir(context), "prepare.state").delete()
++        val args = listOf(
++            "-Dbm.dir=${BmData.dataDir(context).absolutePath}",
++            "-Dbm.version=${BmData.VERSION}",
++            "-cp", jar.absolutePath, "bm.BmPrepare",
++        ).joinToString(" ")
++        runJvmArgs(context, args, jre)
++    }
++
++    private fun extractPrepareJar(context: Context): File {
++        val target = BmData.prepareJar(context)
++        target.parentFile?.mkdirs()
++        val temp = File(target.parentFile, "bm-prepare.jar.part")
++        context.assets.open(PREPARE_ASSET).use { input -> temp.outputStream().use { input.copyTo(it) } }
++        if (!temp.renameTo(target)) {
++            temp.copyTo(target, overwrite = true)
++            temp.delete()
++        }
++        return target
++    }
++
++    fun play(context: Context) {
++        if (!BmNative.available) {
++            Toast.makeText(context, context.getString(R.string.pocket_bm_no_engine, BmNative.loadError ?: ""), Toast.LENGTH_LONG).show()
++            return
++        }
++        context.startActivity(Intent(context, BmGameActivity::class.java))
++    }
++}
+diff --git a/ZalithLauncher/src/main/java/com/movtery/zalithlauncher/pocket/bm/BmNative.kt b/ZalithLauncher/src/main/java/com/movtery/zalithlauncher/pocket/bm/BmNative.kt
+new file mode 100644
+index 0000000..8e9a20e
+--- /dev/null
++++ b/ZalithLauncher/src/main/java/com/movtery/zalithlauncher/pocket/bm/BmNative.kt
+@@ -0,0 +1,76 @@
++package com.movtery.zalithlauncher.pocket.bm
++
++import androidx.annotation.Keep
++
++/**
++ * Better Minecraft's engine (libbm_pocket.so, built from the Rust project). The functions are
++ * implemented in `crates/bm-pocket/src/android.rs`; the names there must match this class.
++ */
++@Keep
++object BmNative {
++    /** Why the library could not be loaded, or null when it is there (a build without the engine has none). */
++    val loadError: String? = try {
++        System.loadLibrary("bm_pocket")
++        null
++    } catch (t: Throwable) {
++        t.message ?: t.toString()
++    }
++
++    val available: Boolean get() = loadError == null
++
++    /** Starts the engine; "" or the reason it could not start. */
++    @JvmStatic external fun nativeStart(
++        jar: String, reports: String, facts: String, worldDir: String,
++        seed: Long, viewDistance: Int, name: String,
++    ): String
++
++    @JvmStatic external fun nativeSurfaceChanged(surface: android.view.Surface, width: Int, height: Int)
++    @JvmStatic external fun nativeSurfaceDestroyed()
++    @JvmStatic external fun nativePause()
++    @JvmStatic external fun nativeResume()
++    @JvmStatic external fun nativeSetInput(
++        moveX: Float, moveZ: Float, lookDx: Float, lookDy: Float,
++        jump: Boolean, sneak: Boolean, breakPressed: Boolean, placePressed: Boolean,
++        flyToggle: Boolean, cycleHeld: Int,
++    )
++    @JvmStatic external fun nativeSetSensitivity(sensitivity: Double)
++    @JvmStatic external fun nativeStatus(): String
++    @JvmStatic external fun nativeStop()
++
++    /** Checks that the game's data loads; "" or what is wrong. Slow: not on the UI thread. */
++    @JvmStatic external fun nativeValidateData(jar: String, reports: String, facts: String): String
++}
++
++/** One line of [BmNative.nativeStatus]. */
++data class BmStatus(
++    val state: String,
++    val fps: Float,
++    val x: Double,
++    val y: Double,
++    val z: Double,
++    val frames: Long,
++    val gpu: String,
++    val detail: String,
++    val held: String,
++) {
++    companion object {
++        val NONE = BmStatus("none", 0f, 0.0, 0.0, 0.0, 0, "", "", "")
++
++        /** `state \t fps \t x \t y \t z \t frames \t gpu \t detail \t held`; a short or odd line gives [NONE]-like values. */
++        fun parse(line: String): BmStatus {
++            val f = line.split('\t')
++            if (f.size < 8) return NONE.copy(state = "failed", detail = "unreadable status")
++            return BmStatus(
++                state = f[0],
++                fps = f[1].toFloatOrNull() ?: 0f,
++                x = f[2].toDoubleOrNull() ?: 0.0,
++                y = f[3].toDoubleOrNull() ?: 0.0,
++                z = f[4].toDoubleOrNull() ?: 0.0,
++                frames = f[5].toLongOrNull() ?: 0,
++                gpu = f[6],
++                detail = f[7],
++                held = f.getOrElse(8) { "" },
++            )
++        }
++    }
++}
 diff --git a/ZalithLauncher/src/main/java/com/movtery/zalithlauncher/setting/AllSettings.kt b/ZalithLauncher/src/main/java/com/movtery/zalithlauncher/setting/AllSettings.kt
 index e31d4e4..cfd98b5 100644
 --- a/ZalithLauncher/src/main/java/com/movtery/zalithlauncher/setting/AllSettings.kt
@@ -1403,7 +2364,7 @@ index 517ae8e..82fd79a 100644
              try {
                  val success = launcherUpgradeViewModel.checkManually(
 diff --git a/ZalithLauncher/src/main/java/com/movtery/zalithlauncher/ui/activities/VMActivity.kt b/ZalithLauncher/src/main/java/com/movtery/zalithlauncher/ui/activities/VMActivity.kt
-index 7c61ffd..006081b 100644
+index 7c61ffd..af66602 100644
 --- a/ZalithLauncher/src/main/java/com/movtery/zalithlauncher/ui/activities/VMActivity.kt
 +++ b/ZalithLauncher/src/main/java/com/movtery/zalithlauncher/ui/activities/VMActivity.kt
 @@ -199,6 +199,9 @@ class VMViewModel : ViewModel() {
@@ -1585,6 +2546,32 @@ index 7c61ffd..006081b 100644
                  }
              )
  
+@@ -993,6 +1056,25 @@ fun runJar(
+     context.startActivity(intent)
+ }
+ 
++/**
++ * Pocket Client: runs the launcher's Java with any arguments (a class path and a main class, say) in
++ * the same screen as [runJar]. Used by Better Minecraft to make the game's data on the phone.
++ */
++fun runJvmArgs(context: Context, jvmArgs: String, jreName: String?) {
++    val jvmLaunchInfo = JvmLaunchInfo(
++        jvmArgs = jvmArgs,
++        jreName = jreName
++    )
++
++    startGameService(context)
++
++    val intent = Intent(context, VMActivity::class.java).apply {
++        putExtra(INTENT_RUN_JAR, true)
++        putExtra(INTENT_JAR_INFO, jvmLaunchInfo)
++    }
++    context.startActivity(intent)
++}
++
+ private fun startGameService(context: Context) {
+     runCatching {
+         //应用处于后台等受限状态时系统会拒绝启动，此时无需保活，忽略即可
 diff --git a/ZalithLauncher/src/main/java/com/movtery/zalithlauncher/ui/screens/content/AccountManageScreen.kt b/ZalithLauncher/src/main/java/com/movtery/zalithlauncher/ui/screens/content/AccountManageScreen.kt
 index 8ba528f..5d68f25 100644
 --- a/ZalithLauncher/src/main/java/com/movtery/zalithlauncher/ui/screens/content/AccountManageScreen.kt
@@ -1618,10 +2605,10 @@ index 8ba528f..5d68f25 100644
  
          viewModel.effect.collect { effect ->
 diff --git a/ZalithLauncher/src/main/java/com/movtery/zalithlauncher/ui/screens/content/LauncherScreen.kt b/ZalithLauncher/src/main/java/com/movtery/zalithlauncher/ui/screens/content/LauncherScreen.kt
-index 1762895..7b7e834 100644
+index 1762895..431c3db 100644
 --- a/ZalithLauncher/src/main/java/com/movtery/zalithlauncher/ui/screens/content/LauncherScreen.kt
 +++ b/ZalithLauncher/src/main/java/com/movtery/zalithlauncher/ui/screens/content/LauncherScreen.kt
-@@ -28,8 +28,10 @@ import androidx.compose.foundation.layout.Column
+@@ -28,12 +28,16 @@ import androidx.compose.foundation.layout.Column
  import androidx.compose.foundation.layout.PaddingValues
  import androidx.compose.foundation.layout.Row
  import androidx.compose.foundation.layout.Spacer
@@ -1632,7 +2619,13 @@ index 1762895..7b7e834 100644
  import androidx.compose.foundation.layout.offset
  import androidx.compose.foundation.layout.padding
  import androidx.compose.foundation.layout.size
-@@ -42,6 +44,7 @@ import androidx.compose.material3.Icon
+ import androidx.compose.foundation.layout.width
++import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.verticalScroll
+ import androidx.compose.material3.ButtonDefaults
+ import androidx.compose.material3.DropdownMenu
+ import androidx.compose.material3.DropdownMenuItem
+@@ -42,6 +46,7 @@ import androidx.compose.material3.Icon
  import androidx.compose.material3.IconButton
  import androidx.compose.material3.LoadingIndicator
  import androidx.compose.material3.MaterialTheme
@@ -1640,7 +2633,7 @@ index 1762895..7b7e834 100644
  import androidx.compose.material3.Text
  import androidx.compose.runtime.Composable
  import androidx.compose.runtime.CompositionLocalProvider
-@@ -49,6 +52,7 @@ import androidx.compose.runtime.LaunchedEffect
+@@ -49,6 +54,7 @@ import androidx.compose.runtime.LaunchedEffect
  import androidx.compose.runtime.getValue
  import androidx.compose.runtime.mutableStateOf
  import androidx.compose.runtime.produceState
@@ -1648,7 +2641,7 @@ index 1762895..7b7e834 100644
  import androidx.compose.runtime.remember
  import androidx.compose.runtime.setValue
  import androidx.compose.ui.Alignment
-@@ -76,12 +80,14 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
+@@ -76,15 +82,18 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
  import com.movtery.cardgrid.state.rememberCardGridState
  import com.movtery.guide.GuideSide
  import com.movtery.guide.guideNode
@@ -1663,7 +2656,11 @@ index 1762895..7b7e834 100644
  import com.movtery.zalithlauncher.game.account.wardrobe.toArmModel
  import com.movtery.zalithlauncher.game.version.installed.Version
  import com.movtery.zalithlauncher.game.version.installed.VersionsManager
-@@ -128,8 +134,7 @@ fun LauncherScreen(
++import com.movtery.zalithlauncher.pocket.bm.BetterMinecraftCard
+ import com.movtery.zalithlauncher.setting.AllSettings
+ import com.movtery.zalithlauncher.setting.enums.ActionMenuSide
+ import com.movtery.zalithlauncher.ui.base.BaseScreen
+@@ -128,8 +137,7 @@ fun LauncherScreen(
      startGuideOnce: (GuideKeys.Keys) -> Unit,
  ) {
      LaunchedEffect(Unit) {
@@ -1673,7 +2670,7 @@ index 1762895..7b7e834 100644
      }
  
      BaseScreen(
-@@ -173,6 +178,11 @@ fun LauncherScreen(
+@@ -173,6 +181,11 @@ fun LauncherScreen(
                      screenKey = NormalNavKey.AccountManager(FirstLoginMenu.NONE)
                  )
              }
@@ -1685,7 +2682,7 @@ index 1762895..7b7e834 100644
              val toVersionManageScreen: () -> Unit = {
                  backStackViewModel.mainScreen.removeAndNavigateTo(
                      remove = NestedNavKey.VersionSettings::class,
-@@ -184,73 +194,22 @@ fun LauncherScreen(
+@@ -184,73 +197,22 @@ fun LauncherScreen(
                      navigateToVersions(version)
                  }
              }
@@ -1773,7 +2770,7 @@ index 1762895..7b7e834 100644
          }
      }
  }
-@@ -383,7 +342,8 @@ private fun VersionsContent(
+@@ -383,7 +345,8 @@ private fun VersionsContent(
      onLaunchGame: (Version?) -> Unit,
      toVersionManageScreen: () -> Unit,
      toVersionSettingsScreen: () -> Unit,
@@ -1783,7 +2780,7 @@ index 1762895..7b7e834 100644
  ) {
      val version by VersionsManager.currentVersion.collectAsStateWithLifecycle()
      val isRefreshing by VersionsManager.isRefreshing.collectAsStateWithLifecycle()
-@@ -480,17 +440,54 @@ private fun VersionsContent(
+@@ -480,17 +443,54 @@ private fun VersionsContent(
              }
          }
  
@@ -1840,7 +2837,7 @@ index 1762895..7b7e834 100644
              }
          )
      }
-@@ -754,3 +751,145 @@ private fun VersionManagerLayout(
+@@ -754,3 +754,154 @@ private fun VersionManagerLayout(
          }
      }
  }
@@ -1867,9 +2864,11 @@ index 1762895..7b7e834 100644
 +    )
 +
 +    val cards: @Composable (Modifier) -> Unit = { modifier ->
++        // Centred when everything fits, scrolling when the screen is too short for three cards.
++        Box(modifier = modifier, contentAlignment = Alignment.Center) {
 +        Column(
-+            modifier = modifier,
-+            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)
++            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
++            verticalArrangement = Arrangement.spacedBy(12.dp)
 +        ) {
 +            BackgroundCard(
 +                modifier = Modifier.fillMaxWidth(),
@@ -1893,6 +2892,13 @@ index 1762895..7b7e834 100644
 +                    toDownloadScreen = toDownloadScreen,
 +                )
 +            }
++            BackgroundCard(
++                modifier = Modifier.fillMaxWidth(),
++                shape = MaterialTheme.shapes.extraLarge,
++            ) {
++                BetterMinecraftCard()
++            }
++        }
 +        }
 +    }
 +
@@ -2492,10 +3498,10 @@ index 36612b9..176dd5c 100644
  </resources>
 \ No newline at end of file
 diff --git a/ZalithLauncher/src/main/res/values/strings.xml b/ZalithLauncher/src/main/res/values/strings.xml
-index 7ad1ae1..5645c77 100644
+index 7ad1ae1..76e7857 100644
 --- a/ZalithLauncher/src/main/res/values/strings.xml
 +++ b/ZalithLauncher/src/main/res/values/strings.xml
-@@ -136,6 +136,12 @@
+@@ -136,6 +136,30 @@
      <string name="theme_color_urban_ash">Urban Ash</string>
      <!-- Option of the theme color setting in launcher settings -->
      <string name="theme_color_verdant_dawn">Silent Forest Dawn</string>
@@ -2505,10 +3511,28 @@ index 7ad1ae1..5645c77 100644
 +    <string name="pocket_files">Files</string>
 +    <string name="pocket_install_version">Install version</string>
 +    <string name="pocket_manage_versions">Manage / delete</string>
++    <string name="pocket_bm_title">Better Minecraft (Rust engine, experimental)</string>
++    <string name="pocket_bm_not_prepared">Not set up yet. Setup downloads the game from Mojang (about 100 MB) and prepares its data on this phone. Needs a Java Edition licence.</string>
++    <string name="pocket_bm_preparing">Setting up… (the Java screen shows the progress; come back here when it ends)</string>
++    <string name="pocket_bm_failed">Setup failed: %1$s</string>
++    <string name="pocket_bm_ready">Ready. Uses %1$d MB.</string>
++    <string name="pocket_bm_prepare">Set up</string>
++    <string name="pocket_bm_reset">Cancel setup</string>
++    <string name="pocket_bm_play">Play</string>
++    <string name="pocket_bm_delete">Delete</string>
++    <string name="pocket_bm_delete_ask">Delete the prepared game data and the Better Minecraft world from this phone?</string>
++    <string name="pocket_bm_no_java">Java 25 is not installed in the launcher yet. Open the launcher\u2019s runtime settings first.</string>
++    <string name="pocket_bm_prepare_failed">Could not start the setup: %1$s</string>
++    <string name="pocket_bm_no_engine">The Better Minecraft engine is not part of this build. %1$s</string>
++    <string name="pocket_bm_loading">Loading the game…</string>
++    <string name="pocket_bm_game_failed">The game stopped: %1$s</string>
++    <string name="pocket_bm_continue">Continue</string>
++    <string name="pocket_bm_look_speed">Look speed: %1$s (tap to change)</string>
++    <string name="pocket_bm_exit">Exit to launcher</string>
      <!-- Title of the color picker dialog -->
      <string name="theme_color_picker_title">Color Picker</string>
      <!-- Button in the color picker dialog to edit the color as a hex code -->
-@@ -1732,6 +1738,10 @@
+@@ -1732,6 +1756,10 @@
      <!-- Summary of the game fullscreen switch in the Renderer settings tab -->
      <string name="settings_renderer_full_screen_summary">Enable fullscreen mode, ignoring safe areas like notches and punch-holes</string>
      <!-- Switch title in the Renderer settings tab to enable the sustained performance mode -->
