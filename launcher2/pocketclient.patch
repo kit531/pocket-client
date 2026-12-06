@@ -1618,7 +1618,7 @@ index 8ba528f..5d68f25 100644
  
          viewModel.effect.collect { effect ->
 diff --git a/ZalithLauncher/src/main/java/com/movtery/zalithlauncher/ui/screens/content/LauncherScreen.kt b/ZalithLauncher/src/main/java/com/movtery/zalithlauncher/ui/screens/content/LauncherScreen.kt
-index 1762895..9bc8e7d 100644
+index 1762895..7b7e834 100644
 --- a/ZalithLauncher/src/main/java/com/movtery/zalithlauncher/ui/screens/content/LauncherScreen.kt
 +++ b/ZalithLauncher/src/main/java/com/movtery/zalithlauncher/ui/screens/content/LauncherScreen.kt
 @@ -28,8 +28,10 @@ import androidx.compose.foundation.layout.Column
@@ -1685,10 +1685,11 @@ index 1762895..9bc8e7d 100644
              val toVersionManageScreen: () -> Unit = {
                  backStackViewModel.mainScreen.removeAndNavigateTo(
                      remove = NestedNavKey.VersionSettings::class,
-@@ -185,72 +195,17 @@ fun LauncherScreen(
+@@ -184,73 +194,22 @@ fun LauncherScreen(
+                     navigateToVersions(version)
                  }
              }
- 
+-
 -            // 内容区域
 -            Row(modifier = Modifier.fillMaxSize()) {
 -                // ActionMenu 对接到了 Start，留出空位
@@ -1724,8 +1725,10 @@ index 1762895..9bc8e7d 100644
 -                if (dockedSide == ActionMenuSide.END) {
 -                    Spacer(modifier = Modifier.weight(ActionMenuWeight))
 -                }
--            }
--
++            val toDownloadScreen: () -> Unit = {
++                backStackViewModel.navigateToDownload()
+             }
+ 
 -            val isActionMenuTaller = maxHeight >= 600.dp
 -            CompositionLocalProvider(LocalActionMenuDrag provides dragState) {
 -                Box(
@@ -1764,12 +1767,58 @@ index 1762895..9bc8e7d 100644
 +                toAccountManageScreen = toAccountManageScreen,
 +                toChangeSkin = toChangeSkin,
 +                toVersionManageScreen = toVersionManageScreen,
-+                toVersionSettingsScreen = toVersionSettingsScreen
++                toVersionSettingsScreen = toVersionSettingsScreen,
++                toDownloadScreen = toDownloadScreen
 +            )
          }
      }
  }
-@@ -484,13 +439,19 @@ private fun VersionsContent(
+@@ -383,7 +342,8 @@ private fun VersionsContent(
+     onLaunchGame: (Version?) -> Unit,
+     toVersionManageScreen: () -> Unit,
+     toVersionSettingsScreen: () -> Unit,
+-    modifier: Modifier = Modifier
++    modifier: Modifier = Modifier,
++    toDownloadScreen: (() -> Unit)? = null
+ ) {
+     val version by VersionsManager.currentVersion.collectAsStateWithLifecycle()
+     val isRefreshing by VersionsManager.isRefreshing.collectAsStateWithLifecycle()
+@@ -480,17 +440,54 @@ private fun VersionsContent(
+             }
+         }
+ 
++        //Pocket Client: installing and deleting versions used to hide behind a tap on the version name,
++        //so the home screen shows both as plain buttons (delete is in the list that "Manage" opens)
++        if (toDownloadScreen != null) {
++            Row(
++                modifier = Modifier
++                    .fillMaxWidth()
++                    .padding(PaddingValues(horizontal = 12.dp))
++                    .padding(bottom = 8.dp),
++                horizontalArrangement = Arrangement.spacedBy(8.dp)
++            ) {
++                FilledTonalButton(
++                    modifier = Modifier.weight(1f),
++                    onClick = toDownloadScreen
++                ) {
++                    MarqueeText(
++                        text = stringResource(R.string.pocket_install_version),
++                        style = MaterialTheme.typography.labelLarge
++                    )
++                }
++                FilledTonalButton(
++                    modifier = Modifier.weight(1f),
++                    onClick = toVersionManageScreen
++                ) {
++                    MarqueeText(
++                        text = stringResource(R.string.pocket_manage_versions),
++                        style = MaterialTheme.typography.labelLarge
++                    )
++                }
++            }
++        }
++
+         ScalingActionButton(
              modifier = Modifier
                  .fillMaxWidth()
                  .padding(PaddingValues(horizontal = 12.dp))
@@ -1791,7 +1840,7 @@ index 1762895..9bc8e7d 100644
              }
          )
      }
-@@ -754,3 +715,143 @@ private fun VersionManagerLayout(
+@@ -754,3 +751,145 @@ private fun VersionManagerLayout(
          }
      }
  }
@@ -1809,6 +1858,7 @@ index 1762895..9bc8e7d 100644
 +    toChangeSkin: () -> Unit,
 +    toVersionManageScreen: () -> Unit,
 +    toVersionSettingsScreen: () -> Unit,
++    toDownloadScreen: () -> Unit,
 +) {
 +    val account by AccountsManager.currentAccountFlow.collectAsStateWithLifecycle()
 +    val yOffset by swapAnimateDpAsState(
@@ -1840,6 +1890,7 @@ index 1762895..9bc8e7d 100644
 +                    onLaunchGame = onLaunchGame,
 +                    toVersionManageScreen = toVersionManageScreen,
 +                    toVersionSettingsScreen = toVersionSettingsScreen,
++                    toDownloadScreen = toDownloadScreen,
 +                )
 +            }
 +        }
@@ -2441,10 +2492,10 @@ index 36612b9..176dd5c 100644
  </resources>
 \ No newline at end of file
 diff --git a/ZalithLauncher/src/main/res/values/strings.xml b/ZalithLauncher/src/main/res/values/strings.xml
-index 7ad1ae1..aa234d8 100644
+index 7ad1ae1..5645c77 100644
 --- a/ZalithLauncher/src/main/res/values/strings.xml
 +++ b/ZalithLauncher/src/main/res/values/strings.xml
-@@ -136,6 +136,10 @@
+@@ -136,6 +136,12 @@
      <string name="theme_color_urban_ash">Urban Ash</string>
      <!-- Option of the theme color setting in launcher settings -->
      <string name="theme_color_verdant_dawn">Silent Forest Dawn</string>
@@ -2452,10 +2503,12 @@ index 7ad1ae1..aa234d8 100644
 +    <string name="pocket_change_skin">Change skin</string>
 +    <string name="pocket_more">More</string>
 +    <string name="pocket_files">Files</string>
++    <string name="pocket_install_version">Install version</string>
++    <string name="pocket_manage_versions">Manage / delete</string>
      <!-- Title of the color picker dialog -->
      <string name="theme_color_picker_title">Color Picker</string>
      <!-- Button in the color picker dialog to edit the color as a hex code -->
-@@ -1732,6 +1736,10 @@
+@@ -1732,6 +1738,10 @@
      <!-- Summary of the game fullscreen switch in the Renderer settings tab -->
      <string name="settings_renderer_full_screen_summary">Enable fullscreen mode, ignoring safe areas like notches and punch-holes</string>
      <!-- Switch title in the Renderer settings tab to enable the sustained performance mode -->
